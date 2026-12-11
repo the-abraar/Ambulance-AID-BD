@@ -8,7 +8,7 @@ x-defaults: &defaults
 services:
   db:  # keeps its default capabilities: the postgres entrypoint needs them to chown its data and drop to `postgres`
     <<: *defaults
-    image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     restart: unless-stopped
     # Refuse the .env.example placeholders, short passwords, and characters that would break the postgresql:// URLs.
     entrypoint:
@@ -24,7 +24,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
       POSTGRES_DB: ambulance
-    volumes: [pgdata:/var/lib/postgresql/data]
+    # postgres 18+ layout: data lives in /var/lib/postgresql/<major>/docker. A new volume name, so the postgres:16
+    # data in `pgdata` is never mounted here by mistake (see "Upgrading from postgres:16" in docs/deploy.md).
+    volumes: [postgres_data:/var/lib/postgresql]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres -d ambulance"]
       interval: 5s
@@ -72,7 +74,7 @@ services:
       migrate: {condition: service_completed_successfully}
   backup:  # nightly encrypted pg_dump into ./backups, deleted after 14 days (ops/backup.sh); restore with ops/restore.sh
     <<: *defaults  # runs as root (its entrypoint skips the image's drop to `postgres`), so default capabilities stay
-    image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     restart: unless-stopped
     entrypoint: [bash, /ops/backup.sh]
     environment:
@@ -124,5 +126,5 @@ services:
     depends_on:
       app: {condition: service_healthy}
 volumes:
-  pgdata:
+  postgres_data:
   caddy_data:
