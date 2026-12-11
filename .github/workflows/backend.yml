@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
         env: {POSTGRES_PASSWORD: test, POSTGRES_DB: ambulance_test}
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10

@@ -4,10 +4,10 @@ Status: run end to end on a laptop on 2026-10-14 (results below). Never run on a
 
 | Service | Image | Job |
 |---|---|---|
-| `db` | postgres:16 | Data. Refuses to start with the `.env.example` placeholders or weak passwords. Not published on a host port. |
+| `db` | postgres:19 | Data (volume `postgres_data`, mounted at `/var/lib/postgresql`). Refuses to start with the `.env.example` placeholders or weak passwords. Not published on a host port. |
 | `migrate` | app image, one-shot | As the owner (`postgres`): runs migrations, then (re)creates the app's role `ambulance_app` with least privilege (`ops/migrate.py`). |
 | `app` | app image (`backend/Dockerfile`, hashed deps from `backend/requirements.lock`) | Connects as `ambulance_app`, not a superuser. Starts only after `migrate` succeeds. Health check: `GET /healthz`. Trusts Caddy's `X-Forwarded-For` (`FORWARDED_ALLOW_IPS`), so per-client limits see the phone's IP. |
-| `backup` | postgres:16 | `pg_dump` at start and nightly at 20:00 UTC (02:00 Dhaka), encrypted with `BACKUP_PASSPHRASE`, into `./backups/`, deleted after 14 days (`ops/backup.sh`). Health check: unhealthy when the newest dump is over 26 hours old. |
+| `backup` | postgres:19 | `pg_dump` at start and nightly at 20:00 UTC (02:00 Dhaka), encrypted with `BACKUP_PASSPHRASE`, into `./backups/`, deleted after 14 days (`ops/backup.sh`). Health check: unhealthy when the newest dump is over 26 hours old. |
 | `offsite` | rclone/rclone:1.75.2 | Off unless `COMPOSE_PROFILES=offsite`. Copies the encrypted dumps to `BACKUP_OFFSITE` at start and nightly at 20:30 UTC, deletes copies there once they are 13 days old (`ops/offsite.sh`). Health check: unhealthy when the last good copy is over 26 hours old. |
 | `caddy` | caddy:2 | TLS, security headers, gzip/zstd, 64 KB body cap, upstream health check. Starts after `app` is healthy. |
 
@@ -101,6 +101,20 @@ Do this before step 1 of the first deploy (Ubuntu commands; adapt for other syst
   4. `docker compose logs offsite` shows `offsite ok: N dumps at ..., newest FILE` or `OFFSITE FAILED` (retried within the hour; on a fresh start the first run fails until `backup` writes its first dump), and `docker compose ps offsite` shows `healthy` while the last successful run (newest local dump confirmed on the remote) is under 26 hours old. It is a last-success check, not a live one: after a failed copy it stays `healthy` until that marker ages out, so watch the logs for `OFFSITE FAILED` too. In the default mode, copies 13 days old or more are deleted there on each run. Add `offsite` to the alert's list of services.
   5. Only `*.dump.gpg` files leave the host. To restore from offsite on a new host: `docker run --rm -v "$PWD:/config/rclone" -v "$PWD/backups:/backups" rclone/rclone:1.75.2 copy REMOTE:bucket/ambulance /backups`, then the restore below.
      - On a versioned bucket, if a day's current dump is bad, an older version of it can still be fetched within its lifecycle: add `--s3-version-at "YYYY-MM-DD HH:MM:SS"` (the moment before the bad upload) to that `copy` command. That needs a key with `s3:ListBucketVersions` and `s3:GetObjectVersion` (an admin key, not the host's).
+
+## Upgrading from postgres:16
+
+From 2026-12-12 compose runs postgres:19. A postgres:16 data directory cannot be opened by 19, and the 18+ images keep data under `/var/lib/postgresql/<major>/docker`, so the database moved to a new volume, `postgres_data`. The old `pgdata` volume is never mounted again and stays as a rollback until you delete it. On a host that ran postgres:16, upgrade by dump and restore (about 10 minutes of downtime):
+
+1. Before pulling: `docker compose restart backup`, wait for its `backup ok` line in `docker compose logs backup`, then copy that dump aside: `cp backups/ambulance-YYYY-MM-DD.dump.gpg backups/pg16-final.dump.gpg`. The copy matters: the new `backup` writes today's `ambulance-DATE` file again as soon as it starts, from the still-empty database, and the 14-day cleanup skips `pg16-final`.
+2. Run the restore drill on it: `ops/restore.sh backups/pg16-final.dump.gpg`.
+3. `docker compose down`, then `git pull`.
+4. `docker compose up -d --build db migrate`. `db` starts empty on `postgres_data`; `migrate` creates the schema and the `ambulance_app` role.
+5. `ops/restore.sh backups/pg16-final.dump.gpg --live` and type `RESTORE`. It swaps the restored data in as `ambulance` and starts everything (`docker compose up -d`).
+6. Check the console, then drop the empty copy: `docker compose exec db psql -U postgres -c 'DROP DATABASE ambulance_before_restore'`.
+7. Rollback, until you are sure: `git checkout` the commit before the upgrade and `docker compose up -d`; it mounts the untouched `pgdata` again (data as of step 1). Once the new one has run cleanly for a while: `docker volume rm <project>_pgdata` (`docker volume ls` shows the name) and delete `backups/pg16-final.dump.gpg`.
+
+Rehearsed 2026-12-12 on a laptop (Docker Desktop, compose project from `main` on postgres:16 with an admin user, then this procedure): the user came back on PostgreSQL 19.0, `alembic_version` 0006, `ambulance_app` could SELECT `users` and could not UPDATE `mission_audit`, `app` and `backup` healthy. Without step 1's copy, the new `backup` overwrote the day's postgres:16 dump with an empty one.
 
 ## Restore drill (monthly, and after any change to `ops/` or `docker-compose.yml`)
 

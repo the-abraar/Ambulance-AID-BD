@@ -24,7 +24,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
       POSTGRES_DB: ambulance
-    volumes: [pgdata:/var/lib/postgresql/data]
+    # postgres 18+ layout: data lives in /var/lib/postgresql/<major>/docker. A new volume name, so the postgres:16
+    # data in `pgdata` is never mounted here by mistake (see "Upgrading from postgres:16" in docs/deploy.md).
+    volumes: [postgres_data:/var/lib/postgresql]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres -d ambulance"]
       interval: 5s
@@ -124,5 +126,5 @@ services:
     depends_on:
       app: {condition: service_healthy}
 volumes:
-  pgdata:
+  postgres_data:
   caddy_data:
